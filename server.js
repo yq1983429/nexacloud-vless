@@ -1,4 +1,5 @@
 // nexacloud-vless: my own VLESS node on a NexaCloud free container.
+// Deploy trigger 2026-12-13: re-run after NexaCloud returned 503 on image upload.
 // Node shell: serves the subscription + a plain homepage, forwards WS/XHTTP
 // to a local sing-box (downloaded at runtime), restarts it if it dies.
 const http = require('http');
