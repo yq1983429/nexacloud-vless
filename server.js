@@ -28,7 +28,7 @@ if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(UUID
 function download(url, dest) {
   return new Promise((resolve, reject) => {
     const file = fs.createWriteStream(dest);
-    https.get(url, { headers: { 'User-Agent': UA } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': UA } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         file.close();
         return download(res.headers.location, dest).then(resolve, reject);
@@ -39,7 +39,9 @@ function download(url, dest) {
       }
       res.pipe(file);
       file.on('finish', () => file.close(resolve));
-    }).on('error', (e) => { try { fs.unlinkSync(dest); } catch (_) {} reject(e); });
+    });
+    req.setTimeout(60000, () => req.destroy(new Error('download timeout')));
+    req.on('error', (e) => { try { fs.unlinkSync(dest); } catch (_) {} reject(e); });
   });
 }
 
@@ -225,10 +227,19 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => upstream.destroy());
 });
 
-(async () => {
-  await ensureSingBox();
-  const configFile = writeConfig();
-  server.listen(PORT, '0.0.0.0', () => console.log(`[http] listening on ${PORT}`));
-  startSingBox(configFile);
-  process.on('SIGTERM', () => { if (sbProc) sbProc.kill('SIGTERM'); process.exit(0); });
-})().catch((e) => { console.error('fatal:', e.message); process.exit(1); });
+// Listen first so the platform health check passes immediately; sing-box
+// downloads and starts in the background (retrying forever if needed).
+server.listen(PORT, '0.0.0.0', () => console.log(`[http] listening on ${PORT}`));
+process.on('SIGTERM', () => { if (sbProc) sbProc.kill('SIGTERM'); process.exit(0); });
+(async function bootstrapSingBox() {
+  for (;;) {
+    try {
+      await ensureSingBox();
+      startSingBox(writeConfig());
+      return;
+    } catch (e) {
+      console.warn('[sb] bootstrap failed, retrying in 60s:', e.message);
+      await new Promise((r) => setTimeout(r, 60000));
+    }
+  }
+})();
